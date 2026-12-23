@@ -1,0 +1,19 @@
+# Swift and local builds
+.build/
+build/
+DerivedData/
+*.app/
+*.dSYM/
+*.xcuserstate
+xcuserdata/
+*.zip
+*.dmg
+
+# Machine-local data
+.DS_Store
+._*
+.env
+.env.*
+auth.json
+.codex/
+*.log
