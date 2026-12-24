@@ -7,6 +7,27 @@ import SwiftUI
 final class QuotaBar: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     static func main() {
         signal(SIGPIPE, SIG_IGN)
+        // Only an explicit request changes this user's login item. Normal launches
+        // respect any later change made in the menu or in System Settings.
+        if let command = CommandLine.arguments.dropFirst().first,
+           command == "--enable-login" || command == "--login-status" {
+            let service = SMAppService.mainApp
+            if command == "--enable-login", service.status != .enabled, service.status != .requiresApproval {
+                do { try service.register() }
+                catch {
+                    print("Registration failed: \(error as NSError)")
+                    exit(1)
+                }
+            }
+            switch service.status {
+            case .enabled: print("enabled")
+            case .requiresApproval: print("requiresApproval")
+            case .notRegistered: print("notRegistered")
+            case .notFound: print("notFound")
+            @unknown default: print("unknown")
+            }
+            return
+        }
         let app = NSApplication.shared
         let delegate = QuotaBar()
         app.setActivationPolicy(.accessory)

@@ -49,7 +49,7 @@ final class CodexClient {
             } else {
                 pending = 1
                 try send(["id": 1, "method": "initialize", "params":
-                    ["clientInfo": ["name": "quota_bar", "title": "QuotaBar", "version": "1.2.0"]]])
+                    ["clientInfo": ["name": "quota_bar", "title": "QuotaBar", "version": "1.2.1"]]])
             }
         } catch let error as QuotaError {
             fail(error)

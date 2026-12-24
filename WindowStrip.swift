@@ -68,6 +68,9 @@ final class WindowStrip: NSObject {
     private var nextScan: TimeInterval = 0
     private var asleep = false
     private let workspace = NSWorkspace.shared
+    private var frontObserver: NSKeyValueObservation?
+    private var focusRetry: Timer?
+    private var releasedSince: TimeInterval?
 
     init(meter: Meter, defaults: UserDefaults = .standard, onSettings: @escaping () -> Void) {
         self.meter = meter
@@ -108,6 +111,11 @@ final class WindowStrip: NSObject {
                       NSWorkspace.didUnhideApplicationNotification] {
             workspace.notificationCenter.addObserver(self, selector: #selector(focusChanged),
                                                       name: event, object: nil)
+        }
+        // A workspace notification can arrive before frontmostApplication changes,
+        // especially while restoring a fullscreen Space. Observe the property too.
+        frontObserver = workspace.observe(\.frontmostApplication, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { [weak self] in self?.focusChanged() }
         }
         focusChanged()
     }
@@ -182,6 +190,8 @@ final class WindowStrip: NSObject {
     }
 
     func stop() {
+        frontObserver?.invalidate()
+        frontObserver = nil
         suspend(true)
         workspace.notificationCenter.removeObserver(self)
     }
@@ -198,9 +208,18 @@ final class WindowStrip: NSObject {
         timer?.invalidate()
         timer = nil
         pid = nil
-        guard enabled, !asleep, let front = workspace.frontmostApplication,
-              front.bundleIdentifier == "com.openai.codex" else {
+        focusRetry?.invalidate()
+        focusRetry = nil
+        guard enabled, !asleep else { hide(); return }
+        guard let front = workspace.frontmostApplication, front.bundleIdentifier == "com.openai.codex" else {
             hide()
+            // Keep a low-frequency fallback even if macOS misses an activation.
+            // This path only checks app identity and never enumerates other windows.
+            let retry = Timer(timeInterval: 1.5, target: self, selector: #selector(recheckFocus),
+                              userInfo: nil, repeats: true)
+            retry.tolerance = 0.2
+            focusRetry = retry
+            RunLoop.main.add(retry, forMode: .common)
             return
         }
         pid = front.processIdentifier
@@ -212,17 +231,39 @@ final class WindowStrip: NSObject {
         tick()
     }
 
+    @objc private func recheckFocus() {
+        if enabled && !asleep && pid == nil && workspace.frontmostApplication?.bundleIdentifier == "com.openai.codex" {
+            focusChanged()
+        }
+    }
+
     @objc private func tick() {
-        guard let pid, !surface.dragging else { return }
+        guard let pid else { return }
         let now = ProcessInfo.processInfo.systemUptime
+        if surface.dragging {
+            // A Space transition can swallow mouse-up. Give queued events
+            // time to land before discarding a gesture that has gone stale.
+            if NSEvent.pressedMouseButtons & 1 == 1 { releasedSince = nil; return }
+            guard let since = releasedSince else { releasedSince = now; return }
+            if now - since < 0.5 { return }
+            surface.cancel()
+        }
+        releasedSince = nil
         if now >= nextScan {
             guard workspace.frontmostApplication?.processIdentifier == pid else { focusChanged(); return }
             nextScan = now + (NSEvent.pressedMouseButtons & 1 == 1 ? 0.1 : 0.65)
-            guard let frame = Self.activeWindow(of: pid) else { hide(); return }
+            guard let (frame, onScreen) = Self.activeWindow(of: pid, stripNumber: panel.windowNumber) else {
+                hide()
+                return
+            }
             host = frame
             let target = layout.frame(in: frame)
             if target != panel.frame { panel.setFrame(target, display: true) }
-            if !panel.isVisible { panel.orderFrontRegardless() }
+            // AppKit can still mark a window visible after it leaves the current Space.
+            if !panel.isVisible || !onScreen {
+                if panel.isVisible { panel.orderOut(nil) }
+                panel.orderFrontRegardless()
+            }
             if let details {
                 let next = StripLayout.detailsFrame(for: target, inside: frame)
                 if details.frame != next { details.setFrame(next, display: true) }
@@ -240,10 +281,11 @@ final class WindowStrip: NSObject {
 
     /// Window Server coordinates start at the top left of the main display.
     /// Ignore toolbars, the menu bar and other small auxiliary windows.
-    private static func activeWindow(of pid: pid_t) -> CGRect? {
+    private static func activeWindow(of pid: pid_t, stripNumber: Int) -> (CGRect, Bool)? {
         guard let top = NSScreen.screens.first?.frame.maxY,
               let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                        kCGNullWindowID) as? [[String: Any]] else { return nil }
+        let onScreen = entries.contains { ($0[kCGWindowNumber as String] as? Int) == stripNumber }
         for info in entries {
             guard info[kCGWindowOwnerPID as String] as? Int32 == pid,
                   info[kCGWindowLayer as String] as? Int == 0,
@@ -253,7 +295,7 @@ final class WindowStrip: NSObject {
             let window = CGRect(x: rect.minX, y: top - rect.maxY, width: rect.width, height: rect.height)
             let regions = NSScreen.screens.map { $0.frame.intersection(window) }.filter { !$0.isNull }
             if let area = regions.max(by: { $0.width * $0.height < $1.width * $1.height }),
-               area.width >= 220, area.height >= 70 { return area }
+               area.width >= 220, area.height >= 70 { return (area, onScreen) }
         }
         return nil
     }
