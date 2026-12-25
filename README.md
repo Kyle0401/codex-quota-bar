@@ -2,29 +2,31 @@
 
 在 Mac 上随时看 Codex 的 **5 小时和每周剩余额度**。聊天时，两个百分比显示在窗口底部。单击浮条就能看到各自的重置时间。切到其他应用后，菜单栏的双环依然可见。
 
-**[下载 v1.2.1 · Apple 芯片 Mac](https://github.com/Kyle0401/codex-quota-bar/releases/download/v1.2.1/Codex-Quota-Bar-v1.2.1-macOS-arm64.zip)** · [发布说明](https://github.com/Kyle0401/codex-quota-bar/releases/tag/v1.2.1) · [从源码构建](#从源码构建) · [常见问题](#常见问题)
+**[下载 v1.2.2 · Apple 芯片 Mac](https://github.com/Kyle0401/codex-quota-bar/releases/download/v1.2.2/Codex-Quota-Bar-v1.2.2-macOS-arm64.zip)** · [发布说明](https://github.com/Kyle0401/codex-quota-bar/releases/tag/v1.2.2) · [从源码构建](#从源码构建) · [常见问题](#常见问题)
 
 ![左边是浮条展开的两项重置时间，右边是菜单栏中的额度详情面板](docs/preview.png)
 
 *界面预览使用模拟数据。图中的 68% 和 41% 分别表示两个周期还剩多少额度。*
 
-## v1.2.1 更新
+## v1.2.2 更新
 
-- **切回 ChatGPT 时恢复浮条。** 即使 macOS 漏发了前台切换通知，应用也会定期复查前台状态。切换全屏空间后，还会检查浮条是否真的出现在屏幕上。
-- **避免拖动卡住。** 拖动途中切换桌面，即使系统漏掉了松开鼠标的事件，浮条也能退出拖动状态。
-- **支持命令行管理登录项。** 新增 `--login-status` 和 `--enable-login`。首次安装仍默认关闭登录自启，可在右键菜单中开启。
+这个版本主要解决在多个 ChatGPT 窗口之间切换时，回到原窗口却看不到额度浮条的问题。
+
+- **切回原窗口。** 即使两个窗口大小、位置完全相同，浮条也能根据窗口编号识别当前窗口，并在切换后重新显示。
+- **切换桌面或显示器。** 遇到窗口位置大幅变化时，应用会等位置稳定后再移动浮条，减少全屏切换动画期间误跳到副屏的情况。
+- **自动找回浮条。** 应用会核对浮条在屏幕上的实际位置。如果浮条持续偏离目标或消失，会先尝试重新显示，必要时重建浮条。
 
 ## 安装与升级
 
 需要 **macOS 14 或更高版本**，以及已用 ChatGPT 账号登录的 Codex。应用会查找独立安装的 Codex CLI 和桌面客户端内置的 CLI，无需在浮条中输入 API Key。
 
-1. 下载 [v1.2.1 安装包](https://github.com/Kyle0401/codex-quota-bar/releases/download/v1.2.1/Codex-Quota-Bar-v1.2.1-macOS-arm64.zip)，适用于 Apple 芯片 Mac。
+1. 下载 [v1.2.2 安装包](https://github.com/Kyle0401/codex-quota-bar/releases/download/v1.2.2/Codex-Quota-Bar-v1.2.2-macOS-arm64.zip)，适用于 Apple 芯片 Mac。
 2. 解压，将 **Codex 余量.app** 拖入「应用程序」并打开。**从旧版升级**时，先右键点击菜单栏双环并退出，再用新版替换原位置的应用，只保留一份。
 3. 菜单栏出现双环后，将 ChatGPT 桌面应用切到前台，即可看到浮条。只用 Codex CLI 时，可以通过菜单栏查看额度。
 
 预编译包使用本地签名，未经 Apple 公证。若 macOS 提示无法验证开发者，请先确认下载来源，参考 [Apple 的安全打开说明](https://support.apple.com/zh-cn/102445)，或选择从源码构建。
 
-如需校验下载文件，将 [SHA256SUMS.txt](https://github.com/Kyle0401/codex-quota-bar/releases/download/v1.2.1/SHA256SUMS.txt) 和 ZIP 放在同一目录中，在该目录运行 `shasum -a 256 -c SHA256SUMS.txt`。
+如需校验下载文件，将 [SHA256SUMS.txt](https://github.com/Kyle0401/codex-quota-bar/releases/download/v1.2.2/SHA256SUMS.txt) 和 ZIP 放在同一目录中，在该目录运行 `shasum -a 256 -c SHA256SUMS.txt`。
 
 ## 日常操作
 
@@ -60,7 +62,7 @@ app="$HOME/Applications/Codex 余量.app"
 - **默认每 30 秒刷新。** 也可选择 1、3 或 5 分钟。收到额度更新通知、到达重置时间或 Mac 唤醒时，应用也会更新。网络异常时会标出警告，并逐步延长重试间隔。
 - **只查询额度。** 应用通过标准输入输出调用本机 [Codex App Server](https://learn.chatgpt.com/docs/app-server) 的 `account/rateLimits/read`，使用 `codex` 分类下的 300 分钟和 10080 分钟窗口。它不发起模型对话，不购买额度，也不执行额度重置。
 - **凭据由 Codex 管理。** 网络查询和[登录凭据](https://learn.chatgpt.com/docs/auth)由 Codex CLI 处理。浮条本身只监听登录文件的变化和元数据，不读取文件内容，不保存账号 ID、登录令牌或用量历史。
-- **独立窗口。** 浮条按桌面窗口的位置和大小定位，不读取聊天内容，不录屏，也不修改 ChatGPT 客户端。它无法区分聊天页和设置页。
+- **独立窗口。** 浮条在本机根据窗口编号、位置和大小跟随当前窗口，不读取聊天内容，不录屏，也不修改 ChatGPT 客户端。它无法区分聊天页和设置页。
 
 ## 从源码构建
 
@@ -76,7 +78,7 @@ open "build/Codex 余量.app"
 
 构建脚本按当前 Mac 的芯片架构编译，并为应用做本地签名。默认输出目录为 `build/`。如果已有同名应用，脚本会保留原文件。可改用 `./build.sh "$PWD/build-new"` 指定另一目录。
 
-`./test.sh` 使用临时模拟数据，覆盖切号、旧请求延迟返回、额度缺失、重置边界、窗口定位与点击拖动。可选的 `./test.sh --live` 会额外使用当前登录跑两次真实查询，耗时约半分钟，终端中会显示剩余百分比。
+`./test.sh` 使用临时模拟数据，覆盖切号、旧请求延迟返回、额度缺失、重置边界、点击拖动、同尺寸窗口切换、跨屏移动与浮条丢失后的恢复。可选的 `./test.sh --live` 会额外使用当前登录跑两次真实查询，耗时约半分钟，终端中会显示剩余百分比。
 
 ## 常见问题
 
@@ -86,7 +88,9 @@ open "build/Codex 余量.app"
 
 **能看到菜单栏图标，为什么看不到浮条？**
 
-确认右键菜单已开启「显示窗口底部浮条」，并将 ChatGPT 桌面应用切到前台。浮条当前匹配的应用标识是 `com.openai.codex`。移动过浮条时，可试试「恢复浮条位置」。
+确认右键菜单已开启「显示窗口底部浮条」，并将 ChatGPT 桌面应用切到前台。浮条当前匹配的应用标识是 `com.openai.codex`。
+
+刚切换全屏桌面或显示器时，请等切换动画结束，给应用几秒钟重新定位。如果仍看不到浮条，右键点击菜单栏双环，选择「恢复浮条位置」。这会清除之前拖动保存的位置。
 
 **切换账号后读数和网页不同怎么办？**
 

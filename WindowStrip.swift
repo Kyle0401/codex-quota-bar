@@ -54,7 +54,8 @@ private final class DragSurface: NSView {
 /// window geometry. Never capture a screen, query controls, or inject input.
 @MainActor
 final class WindowStrip: NSObject {
-    private let panel: PassivePanel
+    private var panel: PassivePanel
+    private var tracking = StripTracking()
     private let meter: Meter
     private var details: PassivePanel?
     private var outsideClick: Any?
@@ -80,9 +81,36 @@ final class WindowStrip: NSObject {
             layout = StripLayout(fraction: fraction, bottom: defaults.double(forKey: "stripY"))
         } else { layout = .initial }
 
-        panel = PassivePanel(contentRect: NSRect(origin: .zero, size: StripLayout.size),
-                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel = Self.makePanel()
         super.init()
+        let view = NSHostingView(rootView: StripView(meter: meter))
+        view.frame = surface.bounds
+        view.autoresizingMask = [.width, .height]
+        surface.addSubview(view)
+        surface.showSettings = { [weak self] in
+            self?.closeDetails()
+            onSettings()
+        }
+        surface.clicked = { [weak self] in self?.toggleDetails() }
+        surface.move = { [weak self] origin, finished in self?.move(origin: origin, save: finished) }
+        panel.contentView = surface
+        workspace.notificationCenter.addObserver(self, selector: #selector(spaceChanged),
+                                                  name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        for event in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
+            workspace.notificationCenter.addObserver(self, selector: #selector(focusChanged),
+                                                      name: event, object: nil)
+        }
+        // A workspace notification can arrive before frontmostApplication changes,
+        // especially while restoring a fullscreen Space. Observe the property too.
+        frontObserver = workspace.observe(\.frontmostApplication, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { [weak self] in self?.focusChanged() }
+        }
+        focusChanged()
+    }
+
+    private static func makePanel() -> PassivePanel {
+        let panel = PassivePanel(contentRect: NSRect(origin: .zero, size: StripLayout.size),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "Codex 余量浮条"
         panel.isFloatingPanel = true
         panel.isReleasedWhenClosed = false
@@ -96,27 +124,21 @@ final class WindowStrip: NSObject {
         panel.animationBehavior = .none
         panel.ignoresMouseEvents = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
-        let view = NSHostingView(rootView: StripView(meter: meter))
-        view.frame = surface.bounds
-        view.autoresizingMask = [.width, .height]
-        surface.addSubview(view)
-        surface.showSettings = { [weak self] in
-            self?.closeDetails()
-            onSettings()
-        }
-        surface.clicked = { [weak self] in self?.toggleDetails() }
-        surface.move = { [weak self] origin, finished in self?.move(origin: origin, save: finished) }
+        return panel
+    }
+
+    private func replacePanel() {
+        closeDetails()
+        panel.orderOut(nil)
+        panel.contentView = nil
+        panel.close()
+        panel = Self.makePanel()
         panel.contentView = surface
-        for event in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification,
-                      NSWorkspace.didUnhideApplicationNotification] {
-            workspace.notificationCenter.addObserver(self, selector: #selector(focusChanged),
-                                                      name: event, object: nil)
-        }
-        // A workspace notification can arrive before frontmostApplication changes,
-        // especially while restoring a fullscreen Space. Observe the property too.
-        frontObserver = workspace.observe(\.frontmostApplication, options: [.new]) { [weak self] _, _ in
-            DispatchQueue.main.async { [weak self] in self?.focusChanged() }
-        }
+    }
+
+    @objc private func spaceChanged() {
+        closeDetails()
+        tracking.changedSpace(at: ProcessInfo.processInfo.systemUptime)
         focusChanged()
     }
 
@@ -252,17 +274,31 @@ final class WindowStrip: NSObject {
         if now >= nextScan {
             guard workspace.frontmostApplication?.processIdentifier == pid else { focusChanged(); return }
             nextScan = now + (NSEvent.pressedMouseButtons & 1 == 1 ? 0.1 : 0.65)
-            guard let (frame, onScreen) = Self.activeWindow(of: pid, stripNumber: panel.windowNumber) else {
+            guard let (window, actual) = Self.activeWindow(of: pid, stripNumber: panel.windowNumber) else {
                 hide()
                 return
             }
-            host = frame
+            let frame = window.frame
             let target = layout.frame(in: frame)
-            if target != panel.frame { panel.setFrame(target, display: true) }
-            // AppKit can still mark a window visible after it leaves the current Space.
-            if !panel.isVisible || !onScreen {
-                if panel.isVisible { panel.orderOut(nil) }
+            let action = tracking.decide(host: window, target: target, actual: actual,
+                                         ordered: panel.isVisible, onActiveSpace: panel.isOnActiveSpace,
+                                         appKitFrame: panel.frame, now: now)
+            if action != .wait { host = frame }
+            switch action {
+            case .wait:
+                nextScan = now + 0.13
+                return
+            case .follow:
+                if target != panel.frame { panel.setFrame(target, display: true) }
+            case .show, .replace, .reattach:
+                if action == .replace { replacePanel() }
+                if action == .reattach {
+                    closeDetails()
+                    panel.orderOut(nil)
+                }
+                panel.setFrame(target, display: true)
                 panel.orderFrontRegardless()
+                nextScan = now + 0.28
             }
             if let details {
                 let next = StripLayout.detailsFrame(for: target, inside: frame)
@@ -281,21 +317,30 @@ final class WindowStrip: NSObject {
 
     /// Window Server coordinates start at the top left of the main display.
     /// Ignore toolbars, the menu bar and other small auxiliary windows.
-    private static func activeWindow(of pid: pid_t, stripNumber: Int) -> (CGRect, Bool)? {
-        guard let top = NSScreen.screens.first?.frame.maxY,
+    private static func activeWindow(of pid: pid_t, stripNumber: Int) -> (StripTracking.Host, CGRect?)? {
+        let screens = NSScreen.screens.map(\.frame)
+        guard let top = screens.first?.maxY,
               let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                        kCGNullWindowID) as? [[String: Any]] else { return nil }
-        let onScreen = entries.contains { ($0[kCGWindowNumber as String] as? Int) == stripNumber }
+        func rect(_ entry: [String: Any]) -> CGRect? {
+            guard let bounds = entry[kCGWindowBounds as String] as? [String: Any],
+                  let r = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return nil }
+            return StripTracking.cocoaFrame(r, screenTop: top)
+        }
+
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let actual = entries.first {
+            ($0[kCGWindowNumber as String] as? Int) == stripNumber &&
+            ($0[kCGWindowOwnerPID as String] as? Int32) == ownPID
+        }.flatMap(rect)
         for info in entries {
             guard info[kCGWindowOwnerPID as String] as? Int32 == pid,
                   info[kCGWindowLayer as String] as? Int == 0,
-                  let bounds = info[kCGWindowBounds as String] as? [String: Any],
-                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
-                  rect.width >= 340, rect.height >= 260 else { continue }
-            let window = CGRect(x: rect.minX, y: top - rect.maxY, width: rect.width, height: rect.height)
-            let regions = NSScreen.screens.map { $0.frame.intersection(window) }.filter { !$0.isNull }
-            if let area = regions.max(by: { $0.width * $0.height < $1.width * $1.height }),
-               area.width >= 220, area.height >= 70 { return (area, onScreen) }
+                  let number = info[kCGWindowNumber as String] as? Int,
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.01,
+                  let window = rect(info), window.width >= 340, window.height >= 260,
+                  let area = StripTracking.bestRegion(window, screens: screens) else { continue }
+            return (StripTracking.Host(number: number, frame: area), actual)
         }
         return nil
     }

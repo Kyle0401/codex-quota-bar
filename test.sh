@@ -8,6 +8,8 @@ xcrun swiftc -swift-version 5 "${common[@]}" Tests/MeterTests.swift -o "$tmp/uni
 "$tmp/unit"
 xcrun swiftc -swift-version 5 "${common[@]}" StripView.swift MenuImage.swift Tests/LayoutTests.swift -o "$tmp/layout"
 "$tmp/layout"
+xcrun swiftc -swift-version 5 StripTracking.swift Tests/TrackingTests.swift -o "$tmp/tracking"
+"$tmp/tracking"
 if [[ "${1:-}" == "--live" ]]; then
     xcrun swiftc -swift-version 5 "${common[@]}" Tests/LiveCheck.swift -o "$tmp/live"
     "$tmp/live"
