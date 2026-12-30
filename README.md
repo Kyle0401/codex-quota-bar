@@ -100,6 +100,11 @@ open "build/Codex 余量.app"
 
 如果开启过「登录时打开」，先在菜单中取消勾选。退出应用后，将 `Codex 余量.app` 移到废纸篓即可。
 
+## 贡献者
+
+- [Kyle0401](https://github.com/Kyle0401) · 项目开发与维护。
+- [Codex](https://github.com/codex) · OpenAI 编程助手，参与额度读取、浮条定位和跨屏恢复测试。
+
 ---
 
 这是独立开发的 macOS 工具，与 OpenAI 无隶属关系。
